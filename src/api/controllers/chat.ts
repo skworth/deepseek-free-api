@@ -93,7 +93,7 @@ async function requestToken(refreshToken: string) {
         validateStatus: () => true,
       }
     );
-    const { token } = checkResult(result, refreshToken);
+    const _data = checkResult(result, refreshToken); const token = _data && _data.biz_data ? _data.biz_data.token : (_data ? _data.token : null);
     return {
       accessToken: token,
       refreshToken: token,
@@ -204,6 +204,7 @@ async function answerChallenge(response: any, targetPath: string): Promise<any> 
  */
 async function getChallengeResponse(refreshToken: string, targetPath: string) {
   const token = await acquireToken(refreshToken);
+  
   const result = await axios.post('https://chat.deepseek.com/api/v0/chat/create_pow_challenge', {
     target_path: targetPath
   }, {
@@ -418,7 +419,11 @@ async function createCompletionStream(
         result.headers["content-type"]
       );
       result.data.on("data", buffer => logger.error(buffer.toString()));
-      const transStream = new PassThrough();
+      
+  
+  
+  
+  const transStream = new PassThrough();
       transStream.end(
         `data: ${JSON.stringify({
           id: "",
@@ -575,7 +580,11 @@ async function receiveStream(model: string, stream: any, refConvId?: string): Pr
         const result = _.attempt(() => JSON.parse(event.data));
         if (_.isError(result))
           throw new Error(`Stream response invalid: ${event.data}`);
-        if (!result.choices || !result.choices[0] || !result.choices[0].delta)
+        if (result.v !== undefined && typeof result.v === 'string' && !result.p) {
+        result.choices = [{ delta: { content: result.v, type: 'text' } }];
+        result.message_id = result.message_id || Math.random().toString(36).slice(2);
+      }
+      if (!result.choices || !result.choices[0] || !result.choices[0].delta)
           return;
         if (!data.id)
           data.id = `${refConvId}@${result.message_id}`;
@@ -613,7 +622,11 @@ async function receiveStream(model: string, stream: any, refConvId?: string): Pr
       }
     });
     // 将流数据喂给SSE转换器
-    stream.on("data", (buffer) => parser.feed(buffer.toString()));
+    stream.on("data", (buffer) => {
+    const str = buffer.toString();
+    
+    parser.feed(str);
+  });
     stream.once("error", (err) => reject(err));
     stream.once("close", () => resolve(data));
   });
@@ -662,6 +675,10 @@ function createTransStream(model: string, stream: any, refConvId: string, endCal
       const result = _.attempt(() => JSON.parse(event.data));
       if (_.isError(result))
         throw new Error(`Stream response invalid: ${event.data}`);
+      if (result.v !== undefined && typeof result.v === 'string' && !result.p) {
+        result.choices = [{ delta: { content: result.v, type: 'text' } }];
+        result.message_id = result.message_id || Math.random().toString(36).slice(2);
+      }
       if (!result.choices || !result.choices[0] || !result.choices[0].delta)
         return;
       result.model = model;
@@ -766,7 +783,11 @@ function createTransStream(model: string, stream: any, refConvId: string, endCal
     }
   });
   // 将流数据喂给SSE转换器
-  stream.on("data", (buffer) => parser.feed(buffer.toString()));
+  stream.on("data", (buffer) => {
+    const str = buffer.toString();
+    
+    parser.feed(str);
+  });
   stream.once(
     "error",
     () => !transStream.closed && transStream.end("data: [DONE]\n\n")
@@ -808,7 +829,7 @@ async function getTokenLiveStatus(refreshToken: string) {
     }
   );
   try {
-    const { token } = checkResult(result, refreshToken);
+    const _data = checkResult(result, refreshToken); const token = _data && _data.biz_data ? _data.biz_data.token : (_data ? _data.token : null);
     return !!token;
   }
   catch (err) {
@@ -1233,9 +1254,17 @@ async function fetchAppVersion(): Promise<string> {
       }
     });
     if (response.status === 200 && response.data) {
-      const version = response.data.toString().trim();
-      logger.info(`获取版本号: ${version}`);
-      return version;
+      const dataStr = response.data.toString().trim();
+      if (dataStr.startsWith('<')) {
+         const match = dataStr.match(/<meta name="commit-id" content="([^"]+)">/);
+         if (match) {
+             logger.info('获取版本号: ' + match[1]);
+             return match[1];
+         }
+         return "20241018.0";
+      }
+      logger.info('获取版本号: ' + dataStr);
+      return dataStr;
     }
   } catch (err) {
     logger.error('获取版本号失败:', err);
